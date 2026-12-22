@@ -185,12 +185,12 @@ const ESTADO_URL = SITE + 'estado-automatizacion.json';
 const TIPO = { publicacion: ['Publicación', 'ok'], latido: ['Latido', 'ok'], ok: ['Normal', 'ok'], aviso: ['Revisar', 'warn'], detenida: ['Detenida', 'bad'], fallo: ['Falló', 'bad'] };
 const fecha = iso => new Date(iso).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 const hace = iso => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 60 ? `hace ${m} min` : m < 2880 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`; };
-let evs = null, evErr = '', evKey = '';
+let evs = null, evErr = '', evKey = '', corrida = '';
 async function loadAvisos() {
   try {
     const r = await fetch(ESTADO_URL, { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
     const txt = await r.text(); lastOk = Date.now(); evErr = '';
-    if (txt !== evKey) { evKey = txt; evs = (JSON.parse(txt).eventos || []); paintAvisos(); }
+    if (txt !== evKey) { evKey = txt; const j = JSON.parse(txt); evs = j.eventos || []; corrida = j.ultima_corrida || ''; paintAvisos(); }
     return true;
   } catch (e) { evErr = e.message; if (evs === null) paintAvisos(); return false; }
 }
@@ -217,11 +217,11 @@ function paintAvisos() {
   const pubs = evs.filter(e => e.tipo === 'publicacion'), ult = pubs[0], lat = evs.find(e => ['latido', 'publicacion', 'ok'].includes(e.tipo));
   const mudo = lat && Date.now() - Date.parse(lat.t) > 9 * 864e5, nPag = pubs.reduce((a, e) => a + (e.paginas || 0), 0);
   const venta = cars.filter(v => v.status === 'disponible'), apart = cars.filter(v => v.status === 'apartado');
-  let h = `<div class="estado ${bad ? 'bad' : warn || mudo ? 'warn' : 'ok'}" style="margin:0"><div>${bad ? 'Requiere atención urgente' : warn ? (lowSpace && u.tipo !== 'aviso' ? 'Poco espacio para fotos' : 'Hay algo por revisar') : mudo ? 'Sin señales recientes' : 'Todo en orden'}<small>${esc(u.titulo)}, ${fecha(u.t)} (<span data-hace="${esc(u.t)}">${hace(u.t)}</span>)${mudo ? '. No hay un aviso de actividad desde hace más de 9 días: revisa que la automatización siga corriendo.' : ''}</small></div></div>
+  let h = `<div class="estado ${bad ? 'bad' : warn || mudo ? 'warn' : 'ok'}" style="margin:0"><div>${bad ? 'Requiere atención urgente' : warn ? (lowSpace && u.tipo !== 'aviso' ? 'Poco espacio para fotos' : 'Hay algo por revisar') : mudo ? 'Sin señales recientes' : 'Todo en orden'}<small>${esc(u.titulo)}, ${fecha(u.t)} (<span data-hace="${esc(u.t)}">${hace(u.t)}</span>)${corrida ? `<br>Última corrida: ${fecha(corrida)} (<span data-hace="${esc(corrida)}">${hace(corrida)}</span>)` : ''}${mudo ? '. No hay un aviso de actividad desde hace más de 9 días: revisa que la automatización siga corriendo.' : ''}</small></div></div>
   <div class="kpis">
     <div class="kpi"><b>${cars.length}</b><span>Autos a la venta</span><small>${venta.length} disponibles · ${apart.length} apartado${apart.length === 1 ? '' : 's'}</small></div>
     <div class="kpi"><b>${pubs.length}</b><span>Publicaciones</span><small>${nPag} páginas actualizadas</small></div>
-    <div class="kpi"><b>${ult ? `<i class="v" data-hace-s="${esc(ult.t)}">${hace(ult.t).replace('hace ', '')}</i>` : 'Sin datos'}</b><span>Desde la última publicación</span><small>${ult ? esc(ult.titulo.replace(/^Primera publicación: s/, 'S').replace(/^Se /, 'Se ')) : ''}</small></div>
+    <div class="kpi"><b>${ult ? `<i class="v" data-hace-s="${esc(ult.t)}">${hace(ult.t).replace('hace ', '')}</i>` : 'Sin datos'}</b><span>Desde la última publicación</span><small>${ult ? esc(ult.titulo.replace(/^Primera publicación: s/, 'S').replace(/^Se /, 'Se ')) : ''}</small>${corrida ? `<small>Última corrida: ${fecha(corrida)} (<em data-hace="${esc(corrida)}" style="font-style:normal">${hace(corrida)}</em>)</small>` : ''}</div>
     <div class="kpi"><b data-next>${hora(proximaCorrida())}</b><span>Próxima corrida</span><small>Programada; GitHub puede atrasarla</small></div>
   </div>`;
   const cols = pubs.slice(0, 12).reverse();
