@@ -293,7 +293,9 @@ function revisar() {
     const an = d.match(new RegExp(String(v.model).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^\\n.,;]{0,25}?\\b((?:19|20)\\d\\d)\\b', 'i'));
     if (an && +an[1] !== +v.year) add(false, `La descripción dice ${an[1]} y el auto está registrado como ${v.year}`);
     const pc = d.match(/contado[^$\n]{0,15}\$\s?([\d,]+)/i);
-    if (pc && Number(pc[1].replace(/,/g, '')) !== Number(v.price)) add(false, `La descripción dice $${pc[1].replace(/,$/, '')} de contado y el precio publicado es ${money(v.price)}`);
+    // El precio publicado puede ser el de contado o el financiado: si la descripción lo nombra como cualquiera de los dos, no es error.
+    const fin = [...d.matchAll(/(?:financiamiento|cr[eé]dito)[^$\n]{0,15}\$\s?([\d,]+)/gi)];
+    if (pc && ![pc, ...fin].some(m => Number(m[1].replace(/,/g, '')) === Number(v.price))) add(false,`La descripción dice $${pc[1].replace(/,$/, '')} de contado y el precio publicado es ${money(v.price)}`);
     if (!photosOf(v).length) add(false, 'No tiene fotos');
     if (!d.trim()) add(false, 'No tiene descripción');
   }
