@@ -320,7 +320,23 @@ function filas(lista, publicado) {
     return `<li><span class="tag ${t[1]}">${esc(t[0])}</span><div><b>${esc(c.auto)}</b><small>${esc(c.code)} · ${esc(explica(c))}${graves.has(c.code) ? ' · no se publicará (ver revisión)' : ''}</small></div><span>${accion}</span></li>`;
   }).join('')}</ul>`;
 }
-const token = () => { try { return localStorage.getItem('dif_gh') || ''; } catch (e) { return memToken; } };
+const token = () => { try { return localStorage.getItem('dif_gh') || memToken; } catch (e) { return memToken; } };
+// Respaldo en el gestor de contraseñas del navegador (Brave, Chrome, Edge): sobrevive aunque se borren los datos del sitio.
+const conBoveda = () => !!(window.PasswordCredential && navigator.credentials);
+function guardarToken(t) {
+  memToken = t;
+  try { localStorage.setItem('dif_gh', t); } catch (e) { /* queda en memoria */ }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+}
+async function respaldar() {
+  if (!conBoveda() || !token()) return false;
+  try { await navigator.credentials.store(new PasswordCredential({ id: 'GitHub para publicar', password: token(), name: 'Panel Difusión' })); return true; } catch (e) { return false; }
+}
+async function recuperar(mediation) {
+  if (token() || !conBoveda()) return !!token();
+  try { const c = await navigator.credentials.get({ password: true, mediation }); if (c && c.password) { guardarToken(c.password); return true; } } catch (e) { /* sin respaldo */ }
+  return false;
+}
 let memToken = '', enMarcha = false, prog = null, runs = null, runsErr = '', reloj = null;
 const gh = (url, opt = {}) => fetch(url, { cache: 'no-store', ...opt, headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token() } });
 const fallaGh = s => s === 401 ? 'El token no es válido o ya venció. Desconéctalo y crea otro.' : s === 403 || s === 404 ? 'El token no tiene permiso: debe incluir el repositorio seminuevosloreto con Actions en “Read and write”.' : `GitHub respondió ${s}.`;
@@ -342,7 +358,7 @@ function paintControl() {
     <button type="button" class="btn btn-lg" data-a="simular"${enMarcha ? ' disabled' : ''} title="Comprueba todo sin publicar nada">Probar sin publicar</button></div></div>
     ${p ? `<div class="counts">${[['Nuevos', c => c.tipo === 'nuevo'], ['Vendidos', c => c.tipo === 'estado' && c.estado === 'vendido'], ['Apartados', c => c.tipo === 'estado' && c.estado === 'apartado'], ['Precio', c => c.tipo === 'precio'], ['Kilometraje', c => c.tipo === 'km'], ['Retirados', c => c.tipo === 'retirado']].map(([l, f]) => { const k = p.filter(f).length; return `<div class="${k ? '' : 'cero'}"><b>${k}</b><span>${l}</span></div>`; }).join('')}</div>` : ''}
     <div class="ctl-meta"><span>Última publicación: <b>${ult ? `${fecha(ult.t)} (${hace(ult.t)})` : 'sin datos'}</b></span><span>Última corrida: <b>${corrida ? `${fecha(corrida)} (${hace(corrida)})` : 'sin datos'}</b></span>
-    <span>GitHub: ${con ? '<b>conectado</b> · <button type="button" class="linkbtn" data-a="gh-forget">Desconectar</button>' : '<b>sin conectar</b> · <button type="button" class="linkbtn" data-a="gh-open">Conectar</button>'}</span></div>`;
+    <span>GitHub: ${con ? `<b>conectado</b>${conBoveda() ? ' · <button type="button" class="linkbtn" data-a="gh-backup">Guardar respaldo</button>' : ''} · <button type="button" class="linkbtn" data-a="gh-forget">Desconectar</button>` : '<b>sin conectar</b> · <button type="button" class="linkbtn" data-a="gh-open">Conectar</button>'}</span></div>`;
   $('#ctl-cambios').innerHTML = `<h3>Cambios pendientes</h3><p class="hint">Inventario en vivo comparado con lo último publicado</p>${n ? filas(p, false) : `<p class="muted">${p ? 'No hay cambios pendientes.' : !invKey || evs === null ? 'Leyendo inventario.' : 'Todavía no hay referencia de lo publicado.'}</p>`}`;
   $('#ctl-revisar').innerHTML = `<h3>Revisa antes de publicar</h3><p class="hint">Se corrige en el panel de inventario. ${rv.length ? `${graves} impiden publicar · ${rv.length - graves} por revisar` : ''}</p>${rv.length ? `<ul class="chg">${rv.map(r => `<li><span class="tag ${r.grave ? 'bad' : 'warn'}">${r.grave ? 'No se publica' : 'Revisar'}</span><div><b>${esc(nameOf(r.v))}</b><small>${esc(r.v.code)} · ${esc(r.txt)}</small></div><a class="ver" href="${SITE}acceso.html" target="_blank" rel="noopener">Corregir</a></li>`).join('')}</ul>` : `<p class="muted">${invKey ? 'Los datos de los autos a la venta pasan la revisión.' : 'Leyendo inventario.'}</p>`}`;
   paintRuns();
@@ -402,7 +418,7 @@ async function seguir(run) {
 }
 async function ejecutar(simular) {
   if (enMarcha) return;
-  if (!token()) return dialogo(simular);
+  if (!token() && !(await recuperar('optional'))) return dialogo(simular);
   enMarcha = true; prog = { simular, ini: Date.now(), pasos: [], msg: 'Enviando la orden a GitHub.', cls: '' }; paintControl(); paintProg();
   clearInterval(reloj); reloj = setInterval(() => { const t = document.querySelector('.prog time'); if (t && prog && !prog.fin) t.textContent = dura(Date.now() - prog.ini); }, 1000);
   try {
@@ -424,8 +440,8 @@ function dialogo(simular) {
   pideSimular = simular; opener = document.activeElement; document.body.classList.add('modal-open');
   $('#modal').innerHTML = `<div class="backdrop pop" data-a="backdrop"><div class="modal dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-t"><div class="modal-head"><div><h2 id="dlg-t">Conectar con GitHub</h2><p>Solo la primera vez en este navegador</p></div><button class="x" data-a="close" aria-label="Cerrar">×</button></div>
     <div class="modal-body"><ol><li><a href="${URL_TOKEN}" target="_blank" rel="noopener">Crear el token</a>: el nombre, la vigencia de un año y el permiso de Actions ya van puestos.</li><li>En “Repository access” elige “Only select repositories” y marca <b>seminuevosloreto</b>.</li><li>Pulsa “Generate token”, cópialo y pégalo aquí.</li></ol>
-    <input id="gh-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" aria-label="Token de GitHub"><p class="err" id="gh-err" role="alert"></p>
-    <p class="muted">GitHub exige identificarte para ejecutar el flujo. El token se guarda solo en este navegador: no lo pegues en un equipo ajeno.</p>
+    <form id="gh-form" onsubmit="return false"><input type="text" name="username" autocomplete="username" value="GitHub para publicar" readonly hidden><input id="gh-token" name="password" type="password" autocomplete="current-password" spellcheck="false" placeholder="github_pat_…" aria-label="Token de GitHub"></form><p class="err" id="gh-err" role="alert"></p>
+    <p class="muted">GitHub exige identificarte para ejecutar el flujo. El token se guarda en este navegador. Si ofrece guardar la contraseña, acepta: así se recupera solo aunque se borren los datos. No lo pegues en un equipo ajeno.</p>
     <div class="actions"><button type="button" class="btn btn-ghost" data-a="close">Cancelar</button><button type="button" class="btn btn-primary" data-a="gh-save">${simular === null ? 'Conectar' : simular ? 'Conectar y probar' : 'Conectar y publicar'}</button></div></div></div></div>`;
   $('#gh-token').focus();
 }
@@ -436,7 +452,7 @@ async function conectar() {
   try {
     const r = await fetch(`${GH}/workflows/${FLUJO}`, { headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + t } });
     if (!r.ok) return mal(fallaGh(r.status));
-    try { localStorage.setItem('dif_gh', t); } catch (e) { memToken = t; }
+    guardarToken(t); await respaldar();
     const sim = pideSimular; closeModal(); toast('Conectado con GitHub'); paintControl(); loadRuns();
     if (sim !== null) ejecutar(sim);
   } catch (e) { mal('No se pudo comprobar: revisa la conexión.'); }
@@ -649,7 +665,8 @@ document.addEventListener('click', async e => {
   if (a === 'publicar' || a === 'simular') { ejecutar(a === 'simular'); return; }
   if (a === 'gh-open') { dialogo(null); return; }
   if (a === 'gh-save') { conectar(); return; }
-  if (a === 'gh-forget') { try { localStorage.removeItem('dif_gh'); } catch (er) { /* sin almacenamiento */ } memToken = ''; runs = null; prog = null; paintProg(); paintControl(); toast('Token borrado de este navegador'); return; }
+  if (a === 'gh-backup') { toast((await respaldar()) ? 'Acepta el aviso del navegador para guardarlo' : 'Este navegador no permite el respaldo', false); return; }
+  if (a === 'gh-forget') { if (!confirm('¿Borrar la conexión con GitHub en este navegador? Tendrás que volver a conectarla.')) return; if (navigator.credentials && navigator.credentials.preventSilentAccess) navigator.credentials.preventSilentAccess().catch(() => {}); try { localStorage.removeItem('dif_gh'); } catch (er) { /* sin almacenamiento */ } memToken = ''; runs = null; prog = null; paintProg(); paintControl(); toast('Token borrado de este navegador'); return; }
   if (a === 'backdrop') { if (e.target === el) closeModal(); return; }
   if (a === 'open') { st = { id: el.dataset.id, fmt: 'feed', photo: 0, ch: 'google', img: null, n: st.n }; show(); }
   else if (a === 'fmt') { st.fmt = el.dataset.v; st.img = null; show(); }
@@ -669,7 +686,7 @@ $('#q').addEventListener('input', paint); $('#reload').addEventListener('click',
 $('#list').innerHTML = skelGrid(); $('#avisos').innerHTML = skelAvisos();
 paintControl(); refreshAll(); if (location.hash === '#avisos') tab('avi');
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'gh-token') conectar(); });
-if (token()) loadRuns().then(() => { const r = (runs || []).find(x => x.status !== 'completed'); if (r) ejecutar(r.display_title === 'Simulación'); });
+recuperar('silent').then(ok => { if (ok) { paintControl(); loadRuns().then(() => { const r = (runs || []).find(x => x.status !== 'completed'); if (r) ejecutar(r.display_title === 'Simulación'); }); } });
 setInterval(() => { if (document.visibilityState === 'visible') refreshAll(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastOk > 60000) refreshAll(); });
 </script></body></html>
