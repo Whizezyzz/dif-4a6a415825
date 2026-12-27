@@ -148,6 +148,9 @@ details.more summary { cursor: pointer; font-weight: 800; font-size: 15px; }
 .chg { list-style: none; margin: 10px 0 0; padding: 0; }
 .chg li { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .chg .tag { justify-self: start; margin: 0; text-align: center; }
+.chg .lnk { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; }
+@media (max-width: 480px) { .chg .lnk { grid-column: 1 / -1; justify-content: flex-start; } }
+.mas summary { cursor: pointer; font-size: 13px; font-weight: 700; color: var(--navy); margin-top: 10px; padding: 6px 0; }
 .chg b { display: block; font-weight: 700; }
 .chg small { display: block; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chg a.ver { font-size: 13px; font-weight: 700; color: var(--navy); }
@@ -217,6 +220,7 @@ h2.sec { margin: 10px 0 0; font-size: 18px; font-weight: 800; }
       <div id="ctl-run" role="status"></div>
     </div>
     <div class="pgrid"><div class="box" id="ctl-cambios"></div><div class="box" id="ctl-revisar"></div></div>
+    <div class="box" id="ctl-paginas" style="margin-bottom:14px" hidden></div>
     <div class="box" id="ctl-runs" style="margin-bottom:14px"></div>
     <div id="avisos" class="dash"></div><p class="actions" style="justify-content:flex-start"><button class="btn btn-sm" id="reload2" type="button">Volver a comparar</button></p></section>
 </div>
@@ -363,8 +367,65 @@ function paintControl() {
     <span>GitHub: ${con ? `<b>conectado</b>${conBoveda() ? ' · <button type="button" class="linkbtn" data-a="gh-backup">Guardar respaldo</button>' : ''} · <button type="button" class="linkbtn" data-a="gh-forget">Desconectar</button>` : '<b>sin conectar</b> · <button type="button" class="linkbtn" data-a="gh-open">Conectar</button>'}</span></div>`;
   $('#ctl-cambios').innerHTML = `<h3>Cambios pendientes</h3><p class="hint">Inventario en vivo comparado con lo último publicado</p>${n ? filas(p, false) : `<p class="muted">${p ? 'No hay cambios pendientes.' : !invKey || evs === null ? 'Leyendo inventario.' : 'Todavía no hay referencia de lo publicado.'}</p>`}`;
   $('#ctl-revisar').innerHTML = `<h3>Revisa antes de publicar</h3><p class="hint">Se corrige en el panel de inventario. ${rv.length ? `${graves} impiden publicar · ${rv.length - graves} por revisar` : ''}</p>${rv.length ? `<ul class="chg">${rv.map(r => `<li><span class="tag ${r.grave ? 'bad' : 'warn'}">${r.grave ? 'No se publica' : 'Revisar'}</span><div><b>${esc(nameOf(r.v))}</b><small>${esc(r.v.code)} · ${esc(r.txt)}</small></div><a class="ver" href="${SITE}acceso.html" target="_blank" rel="noopener">Corregir</a></li>`).join('')}</ul>` : `<p class="muted">${invKey ? 'Los datos de los autos a la venta pasan la revisión.' : 'Leyendo inventario.'}</p>`}`;
+  paintPaginas();
   paintRuns();
   const dot = $('#dot'); if (n || graves) dot.hidden = false;
+}
+// Paginas que cambiarian al publicar: se buscan en el sitio publicado las que muestran cada auto con cambios. Es una estimacion; la publicacion decide.
+const TOPES = [150, 200, 250, 300, 400];
+const SC = u => `https://search.google.com/search-console/performance/search-analytics?resource_id=${encodeURIComponent(SITE)}&num_of_days=28&breakdown=query&page=!${encodeURIComponent(u)}`;
+let sitioHtml = null, sitioClave = '', sitioCarga = false, sitioErr = '';
+async function leerSitio(clave) {
+  if (sitioCarga) return;
+  sitioCarga = true; sitioErr = '';
+  try {
+    const r = await fetch(SITE + 'sitemap.xml', { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const urls = [...(await r.text()).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map(m => m[1].replace(/^https?:\/\/[^/]+\//, ''));
+    const out = [], cola = [...new Set(urls)];
+    const obrero = async () => { while (cola.length) { const u = cola.shift(); const x = await fetch(SITE + u, { cache: 'no-cache' }); if (x.ok) out.push({ ruta: u, html: await x.text() }); else if (x.status !== 404) throw new Error('HTTP ' + x.status); } };
+    await Promise.all(Array.from({ length: 6 }, obrero));
+    sitioHtml = out;
+  } catch (e) { sitioErr = 'No se pudo leer el sitio publicado.'; sitioHtml = null; }
+  sitioClave = clave; sitioCarga = false; paintPaginas();
+}
+function afectadas(p) {
+  const mapa = new Map(), add = (pag, c, motivo) => { const it = mapa.get(pag.ruta) || { pag, autos: new Set(), notas: new Set() }; it.autos.add(c.auto); if (motivo) it.notas.add(motivo); mapa.set(pag.ruta, it); };
+  for (const c of p.filter(c => c.tipo !== 'nuevo')) {
+    const re = new RegExp(`-${c.code.toLowerCase()}\\.html`);
+    for (const pag of sitioHtml) {
+      if (re.test('-' + pag.ruta) || re.test(pag.html)) add(pag, c);
+      if (c.tipo !== 'precio') continue;
+      const t = TOPES.find(t => pag.ruta === `autos-seminuevos-hasta-${t}-mil-puebla.html`);
+      if (t && (c.antes <= t * 1000) !== (c.precio <= t * 1000)) add(pag, c, c.precio <= t * 1000 ? 'entraría a esta lista' : 'saldría de esta lista');
+    }
+  }
+  return [...mapa.values()].map(({ pag, autos, notas }) => {
+    const ficha = /-sl\d+\.html$/.test(pag.ruta), cuerpo = (pag.html.match(/<!--sl-auto:cuerpo-->[\s\S]*?<!--\/sl-auto:cuerpo-->/g) || []).join('');
+    const propia = p.some(c => c.code && pag.ruta.endsWith(`-${c.code.toLowerCase()}.html`));
+    const enTexto = !ficha && p.some(c => c.code && (new RegExp(`-${c.code.toLowerCase()}\\.html`).test(cuerpo) || (c.tipo === 'precio' && (cuerpo + (pag.html.match(/<table[\s\S]*?<\/table>/g) || []).join('')).includes(money(c.antes)))));
+    const desc = (pag.html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || '';
+    const enDesc = !ficha && p.some(c => c.tipo === 'precio' && desc.includes(money(c.antes)));
+    const tipo = propia ? ['Su ficha', 'warn', 0] : enTexto ? ['Texto y tabla', 'warn', 1] : ficha ? ['Otra ficha', '', 3] : ['Tarjeta', '', 2];
+    const que = propia ? 'sus datos, título y descripción' : enTexto ? 'tablas o párrafos de la página' : 'la tarjeta donde aparece';
+    const titulo = ((pag.html.match(/<title>([^<]*)<\/title>/) || [])[1] || pag.ruta).split(/ (?:·|&#183;|\|) /)[0];
+    const t = document.createElement('textarea'); t.innerHTML = titulo;
+    return { ruta: pag.ruta, titulo: t.value, tipo, que: [que, enDesc ? 'descripción para Google' : '', ...notas].filter(Boolean).join(' · '), autos: [...autos].join(', ') };
+  }).sort((a, b) => a.tipo[2] - b.tipo[2] || a.titulo.localeCompare(b.titulo, 'es'));
+}
+function paintPaginas() {
+  const box = $('#ctl-paginas'), p = pendientes();
+  box.hidden = !p || !p.length; if (box.hidden) return;
+  const cab = '<h3>Páginas que cambiarían al publicar</h3>';
+  const nuevos = p.filter(c => c.tipo === 'nuevo').length, conocidos = p.length - nuevos;
+  const notaNuevos = nuevos ? `<p class="muted">${nuevos === 1 ? 'El auto nuevo todavía no está' : 'Los autos nuevos todavía no están'} en ninguna página: sus páginas no se pueden anticipar.</p>` : '';
+  if (!conocidos) { box.innerHTML = cab + notaNuevos; return; }
+  const clave = `${corrida || ''}|${p.map(c => c.code).join()}`;
+  if (sitioClave !== clave) { leerSitio(clave); if (!sitioHtml) { box.innerHTML = `${cab}<p class="muted">Leyendo las páginas del sitio.</p>`; return; } }
+  if (sitioErr) { box.innerHTML = `${cab}<p class="muted">${sitioErr} <button type="button" class="linkbtn" data-a="pag-retry">Reintentar</button></p>`; return; }
+  const l = afectadas(p), abierto = box.querySelector('details')?.open;
+  const fila = x => `<li><span class="tag ${x.tipo[1]}">${x.tipo[0]}</span><div><b>${esc(x.titulo)}</b><small>Cambia ${esc(x.que)} · ${esc(x.autos)}</small></div><span class="lnk"><a class="ver" href="${SITE}${esc(x.ruta)}" target="_blank" rel="noopener">Ver página</a><a class="ver" href="${esc(SC(SITE + x.ruta))}" target="_blank" rel="noopener">Clics en Google</a></span></li>`;
+  const arriba = l.filter(x => x.tipo[2] < 2), resto = l.filter(x => x.tipo[2] >= 2);
+  box.innerHTML = `${cab}<p class="hint">${l.length} página${l.length === 1 ? '' : 's'}, según lo que hoy está publicado. Es una estimación.</p>${notaNuevos}${arriba.length ? `<ul class="chg">${arriba.map(fila).join('')}</ul>` : ''}${resto.length ? `<details class="mas"${abierto ? ' open' : ''}><summary>${resto.length} página${resto.length === 1 ? '' : 's'} donde solo cambia la tarjeta</summary><ul class="chg">${resto.map(fila).join('')}</ul></details>` : ''}`;
 }
 function paintRuns() {
   const cab = '<h3>Ejecuciones recientes en GitHub</h3>';
@@ -664,6 +725,7 @@ document.addEventListener('click', async e => {
   const el = e.target.closest('[data-a]'); if (!el) return; const a = el.dataset.a;
   if (a === 'tab') { tab(el.dataset.v); return; }
   if (a === 'retry') { refreshAll(true); return; }
+  if (a === 'pag-retry') { sitioClave = ''; paintPaginas(); return; }
   if (a === 'publicar' || a === 'simular') { ejecutar(a === 'simular'); return; }
   if (a === 'gh-open') { dialogo(null); return; }
   if (a === 'gh-save') { conectar(); return; }
