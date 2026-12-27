@@ -149,7 +149,9 @@ details.more summary { cursor: pointer; font-weight: 800; font-size: 15px; }
 .chg li { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .chg .tag { justify-self: start; margin: 0; text-align: center; }
 .chg .lnk { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; }
-@media (max-width: 480px) { .chg .lnk { grid-column: 1 / -1; justify-content: flex-start; } }
+@media (max-width: 640px) { .chg .lnk { grid-column: 1 / -1; justify-content: flex-start; } }
+.grupo { margin: 14px 0 0; font-size: 13px; font-weight: 800; color: var(--navy); }
+.grupo + .chg { margin-top: 4px; }
 .mas summary { cursor: pointer; font-size: 13px; font-weight: 700; color: var(--navy); margin-top: 10px; padding: 6px 0; }
 .chg b { display: block; font-weight: 700; }
 .chg small { display: block; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -374,11 +376,12 @@ function paintControl() {
 // Paginas que cambiarian al publicar: se buscan en el sitio publicado las que muestran cada auto con cambios. Es una estimacion; la publicacion decide.
 const TOPES = [150, 200, 250, 300, 400];
 const SC = u => `https://search.google.com/search-console/performance/search-analytics?resource_id=${encodeURIComponent(SITE)}&num_of_days=28&breakdown=query&page=!${encodeURIComponent(u)}`;
-let sitioHtml = null, sitioClave = '', sitioCarga = false, sitioErr = '';
+let sitioFijas = [], sitioHtml = null, sitioClave = '', sitioCarga = false, sitioErr = '';
 async function leerSitio(clave) {
   if (sitioCarga) return;
   sitioCarga = true; sitioErr = '';
   try {
+    const f = await fetch(SITE + 'paginas-protegidas.json', { cache: 'no-cache' }); if (!f.ok) throw new Error('HTTP ' + f.status); sitioFijas = await f.json();
     const r = await fetch(SITE + 'sitemap.xml', { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status);
     const urls = [...(await r.text()).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map(m => m[1].replace(/^https?:\/\/[^/]+\//, ''));
     const out = [], cola = [...new Set(urls)];
@@ -405,12 +408,15 @@ function afectadas(p) {
     const enTexto = !ficha && p.some(c => c.code && (new RegExp(`-${c.code.toLowerCase()}\\.html`).test(cuerpo) || (c.tipo === 'precio' && (cuerpo + (pag.html.match(/<table[\s\S]*?<\/table>/g) || []).join('')).includes(money(c.antes)))));
     const desc = (pag.html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || '';
     const enDesc = !ficha && p.some(c => c.tipo === 'precio' && desc.includes(money(c.antes)));
-    const tipo = propia ? ['Su ficha', 'warn', 0] : enTexto ? ['Texto y tabla', 'warn', 1] : ficha ? ['Otra ficha', '', 3] : ['Tarjeta', '', 2];
-    const que = propia ? 'sus datos, título y descripción' : enTexto ? 'tablas o párrafos de la página' : 'la tarjeta donde aparece';
     const titulo = ((pag.html.match(/<title>([^<]*)<\/title>/) || [])[1] || pag.ruta).split(/ (?:·|&#183;|\|) /)[0];
     const t = document.createElement('textarea'); t.innerHTML = titulo;
-    return { ruta: pag.ruta, titulo: t.value, tipo, que: [que, enDesc ? 'descripción para Google' : '', ...notas].filter(Boolean).join(' · '), autos: [...autos].join(', ') };
-  }).sort((a, b) => a.tipo[2] - b.tipo[2] || a.titulo.localeCompare(b.titulo, 'es'));
+    const protegida = sitioFijas.includes(pag.ruta || 'index.html'), vieja = enTexto;
+    const tag = protegida ? ['Protegida', ''] : vieja ? ['Se ve vieja', 'warn'] : ['Al día', 'ok'];
+    const donde = propia ? 'Su ficha' : vieja ? 'Tablas o párrafos' : ficha ? 'Tarjeta en otra ficha' : 'Tarjeta';
+    const que = protegida ? (vieja ? 'seguirá mostrando el dato anterior en tablas o párrafos' : 'el visitante ya ve el dato nuevo')
+      : vieja ? 'tablas o párrafos con el dato anterior' : donde;
+    return { ruta: pag.ruta, titulo: t.value, tag, protegida, vieja, que: [que, enDesc ? 'descripción para Google' : '', ...notas].filter(Boolean).join(' · '), autos: [...autos].join(', ') };
+  }).sort((a, b) => a.titulo.localeCompare(b.titulo, 'es'));
 }
 function paintPaginas() {
   const box = $('#ctl-paginas'), p = pendientes();
@@ -423,9 +429,11 @@ function paintPaginas() {
   if (sitioClave !== clave) { leerSitio(clave); if (!sitioHtml) { box.innerHTML = `${cab}<p class="muted">Leyendo las páginas del sitio.</p>`; return; } }
   if (sitioErr) { box.innerHTML = `${cab}<p class="muted">${sitioErr} <button type="button" class="linkbtn" data-a="pag-retry">Reintentar</button></p>`; return; }
   const l = afectadas(p), abierto = box.querySelector('details')?.open;
-  const fila = x => `<li><span class="tag ${x.tipo[1]}">${x.tipo[0]}</span><div><b>${esc(x.titulo)}</b><small>Cambia ${esc(x.que)} · ${esc(x.autos)}</small></div><span class="lnk"><a class="ver" href="${SITE}${esc(x.ruta)}" target="_blank" rel="noopener">Ver página</a><a class="ver" href="${esc(SC(SITE + x.ruta))}" target="_blank" rel="noopener">Clics en Google</a></span></li>`;
-  const arriba = l.filter(x => x.tipo[2] < 2), resto = l.filter(x => x.tipo[2] >= 2);
-  box.innerHTML = `${cab}<p class="hint">${l.length} página${l.length === 1 ? '' : 's'}, según lo que hoy está publicado. Es una estimación.</p>${notaNuevos}${arriba.length ? `<ul class="chg">${arriba.map(fila).join('')}</ul>` : ''}${resto.length ? `<details class="mas"${abierto ? ' open' : ''}><summary>${resto.length} página${resto.length === 1 ? '' : 's'} donde solo cambia la tarjeta</summary><ul class="chg">${resto.map(fila).join('')}</ul></details>` : ''}`;
+  const libres = l.filter(x => !x.protegida), viejas = libres.filter(x => x.vieja), alDia = libres.filter(x => !x.vieja), fijas = l.filter(x => x.protegida).sort((a, b) => b.vieja - a.vieja);
+  const fila = x => `<li><span class="tag ${x.tag[1]}">${x.tag[0]}</span><div><b>${esc(x.titulo)}</b><small>${esc(x.que)} · ${esc(x.autos)}</small></div><span class="lnk"><a class="ver" href="${SITE}${esc(x.ruta)}" target="_blank" rel="noopener">Ver página</a><a class="ver" href="${esc(SC(SITE + x.ruta))}" target="_blank" rel="noopener">Clics en Google</a></span></li>`;
+  const s = n => n === 1 ? '' : 's';
+  const grupo = (titulo, lista) => lista.length ? `<h4 class="grupo">${titulo}</h4><ul class="chg">${lista.map(fila).join('')}</ul>` : '';
+  box.innerHTML = `${cab}<p class="hint">Publicar modificaría ${libres.length} página${s(libres.length)}.${fijas.length ? ` ${fijas.length} protegida${s(fijas.length)} no se toca${fijas.length === 1 ? '' : 'n'}.` : ''} Es una estimación.</p>${notaNuevos}${grupo('Hoy se ven desactualizadas', viejas)}${grupo('Protegidas: no se modifican', fijas)}${alDia.length ? `<details class="mas"${abierto ? ' open' : ''}><summary>${alDia.length} página${s(alDia.length)} que el visitante ya ve al día</summary><p class="muted">Sus tarjetas y fichas leen el inventario al abrirse. Publicar solo actualiza la copia guardada que puede leer Google.</p><ul class="chg">${alDia.map(fila).join('')}</ul></details>` : ''}`;
 }
 function paintRuns() {
   const cab = '<h3>Ejecuciones recientes en GitHub</h3>';
