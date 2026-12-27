@@ -384,7 +384,7 @@ async function leerSitio(clave) {
     const f = await fetch(SITE + 'paginas-protegidas.json', { cache: 'no-cache' }); if (!f.ok) throw new Error('HTTP ' + f.status); sitioFijas = await f.json();
     const r = await fetch(SITE + 'sitemap.xml', { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status);
     const urls = [...(await r.text()).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map(m => m[1].replace(/^https?:\/\/[^/]+\//, ''));
-    const out = [], cola = [...new Set(urls)];
+    const out = [], cola = [...new Set(urls)].filter(u => !sitioFijas.includes(u || 'index.html'));   // las excluidas ni se leen
     const obrero = async () => { while (cola.length) { const u = cola.shift(); const x = await fetch(SITE + u, { cache: 'no-cache' }); if (x.ok) out.push({ ruta: u, html: await x.text() }); else if (x.status !== 404) throw new Error('HTTP ' + x.status); } };
     await Promise.all(Array.from({ length: 6 }, obrero));
     sitioHtml = out;
@@ -410,12 +410,10 @@ function afectadas(p) {
     const enDesc = !ficha && p.some(c => c.tipo === 'precio' && desc.includes(money(c.antes)));
     const titulo = ((pag.html.match(/<title>([^<]*)<\/title>/) || [])[1] || pag.ruta).split(/ (?:·|&#183;|\|) /)[0];
     const t = document.createElement('textarea'); t.innerHTML = titulo;
-    const protegida = sitioFijas.includes(pag.ruta || 'index.html'), vieja = enTexto;
-    const tag = protegida ? ['Protegida', ''] : vieja ? ['Se ve vieja', 'warn'] : ['Al día', 'ok'];
+    const vieja = enTexto, tag = vieja ? ['Se ve vieja', 'warn'] : ['Al día', 'ok'];
     const donde = propia ? 'Su ficha' : vieja ? 'Tablas o párrafos' : ficha ? 'Tarjeta en otra ficha' : 'Tarjeta';
-    const que = protegida ? (vieja ? 'seguirá mostrando el dato anterior en tablas o párrafos' : 'el visitante ya ve el dato nuevo')
-      : vieja ? 'tablas o párrafos con el dato anterior' : donde;
-    return { ruta: pag.ruta, titulo: t.value, tag, protegida, vieja, que: [que, enDesc ? 'descripción para Google' : '', ...notas].filter(Boolean).join(' · '), autos: [...autos].join(', ') };
+    const que = vieja ? 'tablas o párrafos con el dato anterior' : donde;
+    return { ruta: pag.ruta, titulo: t.value, tag, vieja, que: [que, enDesc ? 'descripción para Google' : '', ...notas].filter(Boolean).join(' · '), autos: [...autos].join(', ') };
   }).sort((a, b) => a.titulo.localeCompare(b.titulo, 'es'));
 }
 function paintPaginas() {
@@ -429,11 +427,11 @@ function paintPaginas() {
   if (sitioClave !== clave) { leerSitio(clave); if (!sitioHtml) { box.innerHTML = `${cab}<p class="muted">Leyendo las páginas del sitio.</p>`; return; } }
   if (sitioErr) { box.innerHTML = `${cab}<p class="muted">${sitioErr} <button type="button" class="linkbtn" data-a="pag-retry">Reintentar</button></p>`; return; }
   const l = afectadas(p), abierto = box.querySelector('details')?.open;
-  const libres = l.filter(x => !x.protegida), viejas = libres.filter(x => x.vieja), alDia = libres.filter(x => !x.vieja), fijas = l.filter(x => x.protegida).sort((a, b) => b.vieja - a.vieja);
+  const viejas = l.filter(x => x.vieja), alDia = l.filter(x => !x.vieja);
   const fila = x => `<li><span class="tag ${x.tag[1]}">${x.tag[0]}</span><div><b>${esc(x.titulo)}</b><small>${esc(x.que)} · ${esc(x.autos)}</small></div><span class="lnk"><a class="ver" href="${SITE}${esc(x.ruta)}" target="_blank" rel="noopener">Ver página</a><a class="ver" href="${esc(SC(SITE + x.ruta))}" target="_blank" rel="noopener">Clics en Google</a></span></li>`;
   const s = n => n === 1 ? '' : 's';
   const grupo = (titulo, lista) => lista.length ? `<h4 class="grupo">${titulo}</h4><ul class="chg">${lista.map(fila).join('')}</ul>` : '';
-  box.innerHTML = `${cab}<p class="hint">Publicar modificaría ${libres.length} página${s(libres.length)}.${fijas.length ? ` ${fijas.length} protegida${s(fijas.length)} no se toca${fijas.length === 1 ? '' : 'n'}.` : ''} Es una estimación.</p>${notaNuevos}${grupo('Hoy se ven desactualizadas', viejas)}${grupo('Protegidas: no se modifican', fijas)}${alDia.length ? `<details class="mas"${abierto ? ' open' : ''}><summary>${alDia.length} página${s(alDia.length)} que el visitante ya ve al día</summary><p class="muted">Sus tarjetas y fichas leen el inventario al abrirse. Publicar solo actualiza la copia guardada que puede leer Google.</p><ul class="chg">${alDia.map(fila).join('')}</ul></details>` : ''}`;
+  box.innerHTML = `${cab}<p class="hint">Publicar modificaría ${l.length} página${s(l.length)}. Es una estimación.${sitioFijas.length ? ` Tus ${sitioFijas.length} páginas excluidas no se leen ni se modifican.` : ''}</p>${notaNuevos}${grupo('Hoy se ven desactualizadas', viejas)}${alDia.length ? `<details class="mas"${abierto ? ' open' : ''}><summary>${alDia.length} página${s(alDia.length)} que el visitante ya ve al día</summary><p class="muted">Sus tarjetas y fichas leen el inventario al abrirse. Publicar solo actualiza la copia guardada que puede leer Google.</p><ul class="chg">${alDia.map(fila).join('')}</ul></details>` : ''}`;
 }
 function paintRuns() {
   const cab = '<h3>Ejecuciones recientes en GitHub</h3>';
